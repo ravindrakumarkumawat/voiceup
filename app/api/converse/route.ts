@@ -4,6 +4,8 @@ import { buildSystemPrompt } from "@/lib/prompt";
 import { getSession, getHistory, appendHistory, storeTurnMetric } from "@/lib/redis";
 import { SCENARIOS } from "@/lib/scenarios";
 import { traitsFromIds } from "@/lib/traits";
+import { getSessionScript, setScriptCursor } from "@/lib/redis";
+import { lineAccuracy, partnerLinesFrom } from "@/lib/script";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -17,9 +19,6 @@ export async function POST(req: NextRequest) {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
 
       try {
-        const apiKey = getApiKeyFromHeaders(req.headers);
-        const llm = getLLMProvider(apiKey);
-
         const body = await req.json();
         const { session_id, turn_number, user_transcript, filler_count, silence_before_ms, wpm } = body;
 
@@ -28,19 +27,48 @@ export async function POST(req: NextRequest) {
         if (!meta) {
           console.error(`[converse] session not found: "${session_id}"`);
           send({ error: "Session not found" });
-          controller.close();
-          return;
+          return; // finally{} closes the stream
         }
 
-        // Store user turn metric
-        await storeTurnMetric(session_id, {
-          role: "user",
+        const userMetric = {
+          role: "user" as const,
           text: user_transcript,
           fillerCount: filler_count ?? 0,
           wpm: wpm ?? null,
           silenceBeforeMs: silence_before_ms ?? 0,
           timestamp: Date.now(),
-        });
+        };
+
+        // ── Script mode: no LLM — score the line, reply with the partner's scripted lines ──
+        if (meta.mode === "script") {
+          const state = await getSessionScript(session_id);
+          if (!state) { send({ error: "Script not found for this session" }); return; }
+          const { script, cursor } = state;
+          const expected = script.lines[cursor]?.text ?? "";
+          const accuracy = expected ? lineAccuracy(user_transcript, expected) : 0;
+          await storeTurnMetric(session_id, { ...userMetric, accuracy, expected });
+
+          const reply = partnerLinesFrom(script, cursor + 1);
+          await setScriptCursor(session_id, reply.next);
+          if (reply.text) {
+            send({ token: reply.text, done: false });
+            await storeTurnMetric(session_id, {
+              role: "ai", text: reply.text, fillerCount: 0, wpm: null, silenceBeforeMs: 0, timestamp: Date.now(),
+            });
+          }
+          send({
+            token: "", done: true, accuracy, expected,
+            cue: script.lines[reply.next]?.text ?? null,          // the user's next line
+            script_complete: reply.next >= script.lines.length,
+          });
+          return;
+        }
+
+        const apiKey = getApiKeyFromHeaders(req.headers);
+        const llm = getLLMProvider(apiKey);
+
+        // Store user turn metric
+        await storeTurnMetric(session_id, userMetric);
 
         // Build messages
         const scenario = SCENARIOS.find(s => s.id === meta.scenarioId);
@@ -51,6 +79,7 @@ export async function POST(req: NextRequest) {
             scenario: scenario?.title ?? meta.scenarioId,
             situation: scenario?.description,
             openingLine: scenario?.activationPhrase,
+            brief: scenario?.brief,
           },
           traitsFromIds(meta.traitIds ?? []),   // alter-ego coaching layer (empty outside alter_ego mode)
           turn_number,

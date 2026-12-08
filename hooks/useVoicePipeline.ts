@@ -3,7 +3,16 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { useStore } from "@/store";
 import type { PersonaVoice } from "@/lib/scenarios";
 
-export interface Turn { role: "user" | "ai"; text: string; fillerCount?: number; timestamp: number; }
+export interface Turn {
+  role: "user" | "ai";
+  text: string;
+  fillerCount?: number;
+  timestamp: number;
+  accuracy?: number;   // script mode: 0–100 match to the expected line
+  expected?: string;   // script mode: the line the user was meant to say
+}
+
+export interface ScriptUpdate { cue: string | null; complete: boolean; }
 
 interface Options {
   sessionId: string;
@@ -12,6 +21,10 @@ interface Options {
   openingLine?: string | null;
   /** True once the live session is on screen (after the countdown) */
   active?: boolean;
+  /** Used to vary ElevenLabs voice choice between personas with the same accent */
+  personaName?: string;
+  /** Script mode: called after each line with the next cue and whether the script is finished */
+  onScriptUpdate?: (u: ScriptUpdate) => void;
   onError?: (e: string) => void;
 }
 
@@ -31,7 +44,7 @@ function pickVoice(voices: SpeechSynthesisVoice[], cfg?: PersonaVoice): SpeechSy
       ?? voices.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
 }
 
-export function useVoicePipeline({ sessionId, voice, openingLine, active = true, onError }: Options) {
+export function useVoicePipeline({ sessionId, voice, openingLine, active = true, personaName, onScriptUpdate, onError }: Options) {
   const apiKey = useStore(s => s.apiKey);
   const [isListening, setIsListening]   = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -53,6 +66,13 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
   const voiceCfgRef    = useRef(voice);
   voiceCfgRef.current  = voice;
   const openerSpokenRef = useRef(false);
+  const audioRef       = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef    = useRef<string | null>(null);
+  const personaRef     = useRef(personaName);
+  personaRef.current   = personaName;
+  const scriptCbRef    = useRef(onScriptUpdate);
+  scriptCbRef.current  = onScriptUpdate;
+  const elevenWarnedRef = useRef(false);
 
   // Voices load asynchronously in Chrome — cache them when ready
   useEffect(() => {
@@ -130,9 +150,16 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
     setIsListening(false);
   }, []);
 
-  /** Speak as the persona; the silence timer starts when speech ends */
-  const speak = useCallback((text: string) => {
-    if (!window.speechSynthesis) { startSilenceTimer(); return; }
+  /** Stop any speech in progress (browser voice or ElevenLabs audio) */
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
+    if (audioRef.current) { audioRef.current.onended = null; audioRef.current.onerror = null; audioRef.current.pause(); audioRef.current = null; }
+    if (audioUrlRef.current) { URL.revokeObjectURL(audioUrlRef.current); audioUrlRef.current = null; }
+    setIsAISpeaking(false);
+  }, []);
+
+  const speakWithBrowser = useCallback((text: string) => {
+    if (!window.speechSynthesis) { setIsAISpeaking(false); startSilenceTimer(); return; }
     const cfg = voiceCfgRef.current;
     const utterance = new SpeechSynthesisUtterance(text);
     const v = pickVoice(voicesRef.current, cfg);
@@ -142,10 +169,52 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
     utterance.rate  = cfg?.rate ?? 0.95;
     utterance.onend   = () => { setIsAISpeaking(false); startSilenceTimer(); };
     utterance.onerror = () => { setIsAISpeaking(false); startSilenceTimer(); };
-    window.speechSynthesis.cancel(); // never queue behind a stale utterance
     setIsAISpeaking(true);
     window.speechSynthesis.speak(utterance);
   }, [startSilenceTimer]);
+
+  /** ElevenLabs via our /api/tts proxy; resolves once playback has started */
+  const speakWithElevenLabs = useCallback(async (text: string, key: string) => {
+    const cfg = voiceCfgRef.current;
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-elevenlabs-key": key },
+      body: JSON.stringify({ text, gender: cfg?.gender, accent: cfg?.accent, persona: personaRef.current }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error ?? `ElevenLabs error ${res.status}`);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    audioRef.current = audio; audioUrlRef.current = url;
+    const done = () => {
+      if (audioRef.current !== audio) return;    // superseded or stopped
+      audioRef.current = null; URL.revokeObjectURL(url); audioUrlRef.current = null;
+      setIsAISpeaking(false); startSilenceTimer();
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    await audio.play();
+  }, [startSilenceTimer]);
+
+  /** Speak as the persona; the silence timer starts when speech ends */
+  const speak = useCallback(async (text: string) => {
+    stopSpeaking(); // never overlap or queue behind stale speech
+    setIsAISpeaking(true);
+    const elevenKey = useStore.getState().elevenLabsKey;
+    if (elevenKey) {
+      try { await speakWithElevenLabs(text, elevenKey); return; }
+      catch (e) {
+        // Fall back to the free browser voice; tell the user once per session
+        if (!elevenWarnedRef.current) {
+          elevenWarnedRef.current = true;
+          onError?.(`Natural voice unavailable (${e instanceof Error ? e.message : e}) — using the browser voice.`);
+        }
+      }
+    }
+    speakWithBrowser(text);
+  }, [stopSpeaking, speakWithElevenLabs, speakWithBrowser, onError]);
 
   // The persona opens the conversation (its line is already in the server-side history)
   useEffect(() => {
@@ -197,6 +266,7 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
       const reader = cr.body!.getReader();
       const decoder = new TextDecoder();
       let aiText = "";
+      let final: { accuracy?: number; expected?: string; cue?: string | null; script_complete?: boolean } | null = null;
       let buffer = ""; // SSE lines can be split across network chunks
       while (true) {
         const { done, value } = await reader.read();
@@ -210,12 +280,27 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
             const d = JSON.parse(line.slice(6));
             if (d.error) throw new Error(d.error); // server reports failures inside the stream
             if (d.token) aiText += d.token;
+            if (d.done) final = d;
           } catch (err) {
             if (err instanceof SyntaxError) continue; // partial/garbled line — skip
             throw err;
           }
         }
       }
+      // Script mode: attach the line score to the user's turn and hand the next cue to the screen
+      if (final && "cue" in final) {
+        const { accuracy, expected } = final;
+        setTurns(t => {
+          const copy = [...t];
+          for (let i = copy.length - 1; i >= 0; i--) {
+            if (copy[i].role === "user") { copy[i] = { ...copy[i], accuracy, expected }; break; }
+          }
+          return copy;
+        });
+        scriptCbRef.current?.({ cue: final.cue ?? null, complete: !!final.script_complete });
+        if (!aiText.trim()) { startSilenceTimer(); return; } // script ended on the user's line
+      }
+
       if (!aiText.trim()) throw new Error("The AI returned an empty reply.");
       setTurns(t => [...t, { role: "ai", text: aiText, timestamp: Date.now() }]);
 
@@ -227,19 +312,19 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
     } finally {
       setIsProcessing(false);
     }
-  }, [apiKey, sessionId, speak, onError]);
+  }, [apiKey, sessionId, speak, startSilenceTimer, onError]);
   processTurnRef.current = processTurn;
 
   useEffect(() => () => {
     stopSilenceTimer();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
     const rec = recorderRef.current;
     if (rec?.state === "recording") {
       // Leaving the session: release the mic without sending the audio anywhere
       rec.onstop = () => rec.stream.getTracks().forEach(t => t.stop());
       rec.stop();
     }
-  }, [stopSilenceTimer]);
+  }, [stopSilenceTimer, stopSpeaking]);
 
-  return { isListening, isProcessing, isAISpeaking, silenceMs, turns, fillerTotal, turnNumber: turnNumberRef.current, startListening, stopListening };
+  return { isListening, isProcessing, isAISpeaking, silenceMs, turns, fillerTotal, turnNumber: turnNumberRef.current, startListening, stopListening, stopSpeaking };
 }

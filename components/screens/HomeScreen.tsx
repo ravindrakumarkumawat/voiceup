@@ -1,24 +1,33 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Settings, Zap, Flame, ChevronRight, Plus, AlertCircle } from "lucide-react";
+import { Settings, Zap, Flame, ChevronRight, Plus, AlertCircle, BarChart3, FileText } from "lucide-react";
 import { useStore } from "@/store";
 import { cn, xpToLevel } from "@/lib/utils";
 import type { Scenario } from "@/lib/scenarios";
+import { beginSession } from "@/lib/session-client";
 
 const MODE_ICONS = { improv: "🎲", script: "📄", alter_ego: "🎭" };
 const MODE_LABELS = { improv: "Improv", script: "Script", alter_ego: "Alter Ego" };
-// Script mode needs PDF upload + parsing (Phase 3) — shown but not selectable until then
-const COMING_SOON = new Set<string>(["script"]);
+const COMING_SOON = new Set<string>([]);
+const CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "social", label: "Social" },
+  { id: "work", label: "Work" },
+  { id: "dating", label: "Dating" },
+  { id: "speaking", label: "Speaking" },
+] as const;
 const DIFF_COLORS = { easy: "text-success", medium: "text-warn", hard: "text-destructive" };
 
 export function HomeScreen() {
   const { setScreen, selectedScenario, setSelectedScenario, selectedMode, setSelectedMode,
-          selectedAlterEgo, totalXp, streakDays, apiKey, startSession, clearSession } = useStore();
+          selectedAlterEgo, activeScript, totalXp, streakDays, apiKey } = useStore();
 
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [loading, setLoading]     = useState(true);
   const [starting, setStarting]   = useState(false);
   const [error, setError]         = useState<string | null>(null);
+  const [category, setCategory]   = useState<(typeof CATEGORIES)[number]["id"]>("all");
+  const visible = category === "all" ? scenarios : scenarios.filter(s => s.tags.includes(category));
 
   const level = xpToLevel(totalXp);
   const noKey = !apiKey;
@@ -34,27 +43,8 @@ export function HomeScreen() {
   const handleStart = async () => {
     if (!selectedScenario || noKey) return;
     setStarting(true); setError(null);
-    try {
-      const res = await fetch("/api/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scenario_id: selectedScenario.id,
-          mode: selectedMode,
-          ...(selectedMode === "alter_ego" && selectedAlterEgo
-            ? { alter_ego_id: selectedAlterEgo.id, trait_ids: selectedAlterEgo.traits.map(t => t.id) }
-            : {}),
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error ?? `Failed to start session (${res.status})`);
-      }
-      const data = await res.json();
-      clearSession();
-      startSession(data.session_id, data.activation_phrase);
-      setScreen("pre-session");
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { await beginSession(); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setStarting(false); }
   };
 
@@ -69,7 +59,11 @@ export function HomeScreen() {
         <div className="flex items-center gap-3">
           {streakDays > 0 && <span className="text-streak text-sm font-medium flex items-center gap-1"><Flame className="w-4 h-4" />{streakDays}</span>}
           <span className="level-badge flex items-center gap-1"><Zap className="w-3 h-3" />{level.name}</span>
-          <button onClick={() => setScreen("settings")} className="p-2 rounded-lg hover:bg-white/5 text-muted-foreground">
+          <button onClick={() => setScreen("dashboard")} title="Progress" aria-label="Progress dashboard"
+            className="p-2 rounded-lg hover:bg-white/5 text-muted-foreground">
+            <BarChart3 className="w-5 h-5" />
+          </button>
+          <button onClick={() => setScreen("settings")} title="Settings" aria-label="Settings" className="p-2 rounded-lg hover:bg-white/5 text-muted-foreground">
             <Settings className="w-5 h-5" />
           </button>
         </div>
@@ -133,13 +127,44 @@ export function HomeScreen() {
         </div>
       )}
 
+      {/* Script picker */}
+      {selectedMode === "script" && (
+        <div className="glass p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-widest text-muted-foreground mb-0.5">Script</p>
+            {activeScript ? (
+              <>
+                <p className="font-semibold truncate">{activeScript.title}</p>
+                <p className="text-xs text-muted-foreground">
+                  You play {activeScript.userCharacter} · {activeScript.lines.filter(l => l.character === activeScript.userCharacter).length} lines
+                </p>
+              </>
+            ) : <p className="text-muted-foreground text-sm">Upload a PDF or paste a script</p>}
+          </div>
+          <button onClick={() => setScreen("script")} className="text-sm text-primary flex items-center gap-1 hover:underline flex-shrink-0">
+            <FileText className="w-3.5 h-3.5" />{activeScript ? "Change" : "Add script"}
+          </button>
+        </div>
+      )}
+
       {/* Scenarios */}
       <div>
-        <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">Choose a scenario</p>
+        <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">
+          {selectedMode === "script" ? "Choose your scene partner's voice" : "Choose a scenario"}
+        </p>
+        <div className="flex gap-1.5 mb-3 overflow-x-auto">
+          {CATEGORIES.map(c => (
+            <button key={c.id} onClick={() => setCategory(c.id)}
+              className={cn("px-3 py-1 rounded-full text-xs border transition-colors whitespace-nowrap",
+                category === c.id ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/40")}>
+              {c.label}
+            </button>
+          ))}
+        </div>
         {loading && <p className="text-muted-foreground text-sm text-center py-6">Loading…</p>}
         {error && <p className="text-destructive text-sm glass p-3">{error}</p>}
         <div className="flex flex-col gap-2">
-          {scenarios.map(s => (
+          {visible.map(s => (
             <button key={s.id} onClick={() => setSelectedScenario(s)}
               className={cn("text-left p-4 rounded-xl border transition-all",
                 selectedScenario?.id === s.id ? "border-primary bg-primary/10" : "border-border bg-card hover:border-primary/40")}>
@@ -164,7 +189,9 @@ export function HomeScreen() {
 
       {/* Start */}
       <button onClick={handleStart}
-        disabled={!selectedScenario || starting || noKey || (selectedMode === "alter_ego" && !selectedAlterEgo)}
+        disabled={!selectedScenario || starting || noKey
+          || (selectedMode === "alter_ego" && !selectedAlterEgo)
+          || (selectedMode === "script" && !activeScript)}
         className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-all mt-2">
         {starting ? "Starting…" : noKey ? "Add API key to start →" : "Start Session →"}
       </button>

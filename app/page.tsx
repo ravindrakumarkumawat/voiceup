@@ -6,6 +6,8 @@ import { SessionScreen }   from "@/components/screens/SessionScreen";
 import { DebriefScreen }   from "@/components/screens/DebriefScreen";
 import { AlterEgoScreen }  from "@/components/screens/AlterEgoScreen";
 import { SettingsScreen }  from "@/components/screens/SettingsScreen";
+import { ScriptScreen }    from "@/components/screens/ScriptScreen";
+import { DashboardScreen } from "@/components/screens/DashboardScreen";
 
 export default function Page() {
   const screen = useStore(s => s.screen);
@@ -22,6 +24,8 @@ export default function Page() {
       {screen === "home"        && <HomeScreen />}
       {screen === "settings"    && <SettingsScreen />}
       {screen === "alter-ego"   && <AlterEgoScreen />}
+      {screen === "script"      && <ScriptScreen />}
+      {screen === "dashboard"   && <DashboardScreen />}
       {(screen === "pre-session" || screen === "session") && <SessionScreen />}
       {screen === "debrief"     && <DebriefScreen />}
     </main>

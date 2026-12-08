@@ -3,6 +3,7 @@
  * Sessions expire after 2 hours automatically.
  */
 import { Redis } from "@upstash/redis";
+import type { ActiveScript } from "./script";
 
 export const redis = new Redis({
   url: process.env.UPSTASH_REDIS_REST_URL!,
@@ -29,6 +30,9 @@ export interface TurnMetric {
   wpm: number | null;
   silenceBeforeMs: number;
   timestamp: number;
+  /** Script mode only: 0–100 similarity to the expected line */
+  accuracy?: number;
+  expected?: string;
 }
 
 export async function createSession(
@@ -83,5 +87,32 @@ export async function cleanupSession(sessionId: string): Promise<void> {
     `session:${sessionId}:meta`,
     `session:${sessionId}:turns`,
     `session:${sessionId}:history`,
+    `session:${sessionId}:script`,
+    `session:${sessionId}:cursor`,
   );
+}
+
+// ── Script mode ───────────────────────────────────────────────────────────────
+// The script lives server-side for the session so scoring can't be tampered with;
+// `cursor` is the index of the user's next expected line.
+
+export async function setSessionScript(sessionId: string, script: ActiveScript, cursor: number): Promise<void> {
+  await Promise.all([
+    redis.setex(`session:${sessionId}:script`, SESSION_TTL, JSON.stringify(script)),
+    redis.setex(`session:${sessionId}:cursor`, SESSION_TTL, cursor),
+  ]);
+}
+
+export async function getSessionScript(sessionId: string): Promise<{ script: ActiveScript; cursor: number } | null> {
+  const [raw, cursor] = await Promise.all([
+    redis.get<string | ActiveScript>(`session:${sessionId}:script`),
+    redis.get<number | string>(`session:${sessionId}:cursor`),
+  ]);
+  if (!raw) return null;
+  const script = typeof raw === "string" ? (JSON.parse(raw) as ActiveScript) : raw;
+  return { script, cursor: Number(cursor ?? 0) };
+}
+
+export async function setScriptCursor(sessionId: string, cursor: number): Promise<void> {
+  await redis.setex(`session:${sessionId}:cursor`, SESSION_TTL, cursor);
 }

@@ -2,13 +2,30 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { Scenario } from "@/lib/scenarios";
+import type { ActiveScript } from "@/lib/script";
+import type { SessionStats } from "@/lib/scoring";
+
+/** One finished session, kept in the browser for the progress dashboard */
+export interface SessionRecord {
+  id: string;
+  endedAt: number;
+  scenarioId: string;
+  scenarioTitle: string;
+  mode: "improv" | "script" | "alter_ego";
+  score: number | null;
+  xpEarned: number;
+  durationMs: number;
+  stats: SessionStats;
+}
+
+const MAX_HISTORY = 300;
 
 /** Local calendar day as YYYY-MM-DD (streaks follow the user's timezone, not UTC) */
 function localDay(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export type Screen = "home" | "settings" | "alter-ego" | "pre-session" | "session" | "debrief";
+export type Screen = "home" | "settings" | "alter-ego" | "script" | "dashboard" | "pre-session" | "session" | "debrief";
 
 export interface AlterEgo {
   id: string;
@@ -18,6 +35,7 @@ export interface AlterEgo {
 
 export interface DebriefData {
   alignmentScore: number | null;
+  stats?: SessionStats;
   traitScores: Record<string, number>;
   moments: Array<{ type: "best"|"worst"; reason: string; turnIndex: number; snippet: string }>;
   xpEarned: number;
@@ -33,6 +51,8 @@ interface AppState {
   // User settings (persisted)
   apiKey: string;
   setApiKey: (k: string) => void;
+  elevenLabsKey: string;              // optional — natural persona voices
+  setElevenLabsKey: (k: string) => void;
   totalXp: number;
   streakDays: number;
   lastPracticeDay: string | null;   // YYYY-MM-DD of the last session with at least one turn
@@ -47,11 +67,18 @@ interface AppState {
   setSelectedMode: (m: "improv" | "script" | "alter_ego") => void;
   selectedAlterEgo: AlterEgo | null;
   setSelectedAlterEgo: (a: AlterEgo | null) => void;
+  activeScript: ActiveScript | null;  // persisted so "Try again" and reloads keep it
+  setActiveScript: (s: ActiveScript | null) => void;
+
+  // Progress history (persisted)
+  history: SessionRecord[];
+  addHistory: (r: SessionRecord) => void;
 
   // Active session
   sessionId: string | null;
   activationPhrase: string | null;
-  startSession: (id: string, phrase: string) => void;
+  scriptCue: string | null;           // script mode: the user's next line
+  startSession: (id: string, phrase: string | null, cue?: string | null) => void;
   clearSession: () => void;
 
   // Debrief
@@ -67,6 +94,8 @@ export const useStore = create<AppState>()(
 
       apiKey: "",
       setApiKey: (apiKey) => set({ apiKey }),
+      elevenLabsKey: "",
+      setElevenLabsKey: (elevenLabsKey) => set({ elevenLabsKey }),
       totalXp: 0,
       streakDays: 0,
       lastPracticeDay: null,
@@ -85,11 +114,17 @@ export const useStore = create<AppState>()(
       setSelectedMode: (selectedMode) => set({ selectedMode }),
       selectedAlterEgo: null,
       setSelectedAlterEgo: (selectedAlterEgo) => set({ selectedAlterEgo }),
+      activeScript: null,
+      setActiveScript: (activeScript) => set({ activeScript }),
+
+      history: [],
+      addHistory: (r) => set((s) => ({ history: [...s.history, r].slice(-MAX_HISTORY) })),
 
       sessionId: null,
       activationPhrase: null,
-      startSession: (sessionId, activationPhrase) => set({ sessionId, activationPhrase }),
-      clearSession: () => set({ sessionId: null, activationPhrase: null }),
+      scriptCue: null,
+      startSession: (sessionId, activationPhrase, scriptCue = null) => set({ sessionId, activationPhrase, scriptCue }),
+      clearSession: () => set({ sessionId: null, activationPhrase: null, scriptCue: null }),
 
       debrief: null,
       setDebrief: (debrief) => set({ debrief }),
@@ -103,6 +138,9 @@ export const useStore = create<AppState>()(
         streakDays: s.streakDays,
         lastPracticeDay: s.lastPracticeDay,
         selectedAlterEgo: s.selectedAlterEgo,
+        elevenLabsKey: s.elevenLabsKey,
+        activeScript: s.activeScript,
+        history: s.history,
       }),
     },
   ),

@@ -11,7 +11,15 @@ const PROVIDERS = [
 ];
 
 export function SettingsScreen() {
-  const { setScreen, apiKey, setApiKey } = useStore();
+  const { setScreen, apiKey, setApiKey, elevenLabsKey, setElevenLabsKey } = useStore();
+  const [elInput, setElInput] = useState(elevenLabsKey);
+  const [elShow, setElShow]   = useState(false);
+  const [elSaved, setElSaved] = useState(false);
+  const saveEleven = () => {
+    setElevenLabsKey(elInput.trim());
+    setElSaved(true);
+    setTimeout(() => setElSaved(false), 2000);
+  };
   const [input, setInput] = useState(apiKey);
   const [show, setShow] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -73,6 +81,41 @@ export function SettingsScreen() {
         >
           {saved ? "✓ Saved" : "Save Key"}
         </button>
+      </div>
+
+      {/* ElevenLabs (optional) */}
+      <div className="glass p-5 flex flex-col gap-4">
+        <div>
+          <p className="font-semibold mb-0.5">Natural voices <span className="text-xs font-normal text-muted-foreground">(optional)</span></p>
+          <p className="text-sm text-muted-foreground">
+            Add an ElevenLabs key and each persona gets a realistic voice from your ElevenLabs account.
+            Leave empty to use your browser&apos;s free voices.
+          </p>
+        </div>
+        <div className="relative">
+          <input
+            type={elShow ? "text" : "password"}
+            value={elInput}
+            onChange={e => { setElInput(e.target.value); setElSaved(false); }}
+            placeholder="ElevenLabs API key"
+            className="w-full px-4 py-2.5 pr-10 rounded-lg bg-muted/50 border border-border text-sm placeholder-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+          <button onClick={() => setElShow(s => !s)} aria-label={elShow ? "Hide key" : "Show key"}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+            {elShow ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={saveEleven}
+            className={cn("flex-1 py-2.5 rounded-lg text-sm font-medium transition-all",
+              elSaved ? "bg-success/20 text-success" : "bg-secondary text-secondary-foreground hover:bg-secondary/80")}>
+            {elSaved ? "✓ Saved" : elInput.trim() ? "Save voice key" : "Use browser voices"}
+          </button>
+          <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener noreferrer"
+            className="px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:text-primary flex items-center gap-1">
+            Get key <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
       </div>
 
       {/* Provider links */}

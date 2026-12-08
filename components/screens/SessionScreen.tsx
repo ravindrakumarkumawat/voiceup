@@ -1,27 +1,33 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { X, Mic, MicOff, Loader2 } from "lucide-react";
+import { X, Mic, MicOff, Loader2, Eye, EyeOff } from "lucide-react";
 import { useStore } from "@/store";
 import { useVoicePipeline } from "@/hooks/useVoicePipeline";
 import { cn, formatDuration } from "@/lib/utils";
-import { scoreSession } from "@/lib/scoring";
+import { nanoid } from "@/lib/utils";
 
 export function SessionScreen() {
-  const { screen, setScreen, sessionId, activationPhrase, clearSession,
-          selectedScenario, selectedAlterEgo, addXp, recordPractice, setDebrief } = useStore();
+  const { screen, setScreen, sessionId, activationPhrase, scriptCue, clearSession, selectedMode,
+          selectedScenario, selectedAlterEgo, addXp, recordPractice, addHistory, setDebrief } = useStore();
+  const isScript = selectedMode === "script";
 
   const [countdown, setCountdown] = useState(3);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [ending, setEnding]       = useState(false);
   const [error, setError]         = useState<string | null>(null);
+  const [cue, setCue]             = useState<string | null>(scriptCue);   // script: user's next line
+  const [scriptDone, setScriptDone] = useState(false);
+  const [hideLines, setHideLines] = useState(false);                     // script: memorisation mode
   const startRef  = useRef(0);
   const timerRef  = useRef<ReturnType<typeof setInterval> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const { isListening, isProcessing, isAISpeaking, silenceMs, turns, fillerTotal, turnNumber,
-          startListening, stopListening } = useVoicePipeline({
+          startListening, stopListening, stopSpeaking } = useVoicePipeline({
     sessionId: sessionId ?? "",
     voice: selectedScenario?.voice,
+    personaName: selectedScenario?.personaName,
+    onScriptUpdate: ({ cue, complete }) => { setCue(cue); setScriptDone(complete); },
     openingLine: activationPhrase,
     active: screen === "session",
     onError: setError,
@@ -49,7 +55,7 @@ export function SessionScreen() {
   const handleEnd = useCallback(async () => {
     if (!sessionId || ending) return;
     setEnding(true);
-    window.speechSynthesis.cancel();
+    stopSpeaking();
     if (timerRef.current) clearInterval(timerRef.current);
 
     try {
@@ -69,11 +75,28 @@ export function SessionScreen() {
         result.xpEarned = 0;
       }
       setDebrief({ ...result, turnCount: turnNumber, durationMs: elapsedMs });
-    } catch {}
+      if (turnNumber > 0 && result.stats && selectedScenario) {
+        addHistory({
+          id: nanoid(),
+          endedAt: Date.now(),
+          scenarioId: selectedScenario.id,
+          scenarioTitle: selectedMode === "script"
+            ? (useStore.getState().activeScript?.title ?? "Script") : selectedScenario.title,
+          mode: selectedMode,
+          score: result.alignmentScore ?? null,
+          xpEarned: result.xpEarned ?? 0,
+          durationMs: elapsedMs,
+          stats: result.stats,
+        });
+      }
+    } catch (e) {
+      console.error("Failed to end session:", e);
+    }
 
     clearSession();
     setScreen("debrief");
-  }, [sessionId, ending, turnNumber, elapsedMs, selectedAlterEgo, addXp, recordPractice, setDebrief, clearSession, setScreen]);
+  }, [sessionId, ending, turnNumber, elapsedMs, selectedAlterEgo, selectedMode, selectedScenario, stopSpeaking,
+      addXp, recordPractice, addHistory, setDebrief, clearSession, setScreen]);
 
   // Pre-session
   if (screen === "pre-session") {
@@ -125,7 +148,7 @@ export function SessionScreen() {
       <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
         {turns.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-center">
-            <p className="text-muted-foreground text-sm">Hold the mic button and speak</p>
+            <p className="text-muted-foreground text-sm">{isScript ? "You start — say your first line" : "Hold the mic button and speak"}</p>
             <p className="text-muted-foreground/50 text-xs">Your conversation appears here</p>
           </div>
         )}
@@ -138,6 +161,12 @@ export function SessionScreen() {
             <div className={cn("px-4 py-2.5 rounded-2xl text-sm leading-relaxed",
               t.role === "user" ? "bg-primary/15 rounded-tr-sm" : "bg-muted/50 rounded-tl-sm")}>
               <p>{t.text}</p>
+              {t.role === "user" && typeof t.accuracy === "number" && (
+                <p className={cn("text-xs mt-1 font-mono",
+                  t.accuracy >= 85 ? "text-success" : t.accuracy >= 60 ? "text-warn" : "text-destructive")}>
+                  {t.accuracy}% match{t.accuracy < 85 && t.expected ? <span className="font-sans text-muted-foreground"> · line: “{t.expected}”</span> : null}
+                </p>
+              )}
               {t.role === "user" && t.fillerCount! > 0 && (
                 <p className="text-warn text-xs mt-1">{t.fillerCount} filler{t.fillerCount !== 1 ? "s" : ""}</p>
               )}
@@ -160,6 +189,30 @@ export function SessionScreen() {
         </div>
       )}
 
+      {/* Script cue */}
+      {isScript && (
+        <div className="mx-4 mb-2 glass p-3">
+          {scriptDone ? (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-success">Script complete — nice work.</p>
+              <button onClick={handleEnd} disabled={ending}
+                className="text-sm px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-medium">See results</button>
+            </div>
+          ) : cue ? (
+            <div className="flex items-start gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1">Your line</p>
+                <p className={cn("text-sm leading-relaxed transition-all", hideLines && "blur-sm select-none hover:blur-none")}>{cue}</p>
+              </div>
+              <button onClick={() => setHideLines(h => !h)} title={hideLines ? "Show lines" : "Hide lines (memorise)"}
+                aria-label={hideLines ? "Show lines" : "Hide lines"} className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-white/5">
+                {hideLines ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+
       {error && <p className="mx-4 mb-2 text-xs text-destructive glass p-3">{error}</p>}
 
       {/* Controls */}
@@ -168,7 +221,7 @@ export function SessionScreen() {
           onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); if (!isProcessing && !isAISpeaking) { setError(null); startListening(); } }}
           onPointerUp={() => stopListening()}
           onPointerCancel={() => stopListening()}
-          disabled={isProcessing || ending}
+          disabled={isProcessing || ending || scriptDone}
           className={cn("relative w-20 h-20 rounded-full flex items-center justify-center transition-all select-none touch-none",
             isListening  && "bg-red-500 text-white",
             isProcessing && "bg-primary/50 text-primary-foreground cursor-not-allowed",
