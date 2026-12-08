@@ -50,13 +50,19 @@ function build() {
 
 // ── 2. Start the server ──────────────────────────────────────────────────────
 async function start() {
-  const server = spawn("npx", ["next", "start", "-p", String(PORT)], { cwd: WORK, env, stdio: "ignore" });
+  // Own process group, so stopServer() can end npx *and* the next-server it spawns
+  const server = spawn("npx", ["next", "start", "-p", String(PORT)], { cwd: WORK, env, stdio: "ignore", detached: true });
   for (let i = 0; i < 60; i++) {
     try { if ((await fetch(URL_)).ok) return server; } catch {}
     await sleep(500);
   }
-  server.kill();
+  stopServer(server);
   throw new Error("Server did not start");
+}
+
+function stopServer(server) {
+  if (!server?.pid) return;
+  try { process.kill(-server.pid, "SIGTERM"); } catch { try { server.kill(); } catch {} }
 }
 
 // ── Demo data ────────────────────────────────────────────────────────────────
@@ -95,10 +101,11 @@ const DEBRIEF = {
 };
 
 // ── 3. Capture ───────────────────────────────────────────────────────────────
+let browser;
 async function capture() {
   const scenarios = (await (await fetch(`${URL_}/api/scenarios`)).json()).scenarios ?? [];
   const args = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"];
-  const browser = await chromium.launch({ channel: process.env.CI ? undefined : "chrome", args })
+  browser = await chromium.launch({ channel: process.env.CI ? undefined : "chrome", args })
     .catch(() => chromium.launch({ args }));
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1, colorScheme: "dark" });
   await context.grantPermissions(["microphone"], { origin: URL_ });
@@ -116,10 +123,12 @@ async function capture() {
   await context.route("**/api/transcribe", r => r.fulfill({ json: { text: "", duration_ms: 0 } }));
   await context.route("**/api/converse", r => r.fulfill({ status: 200, contentType: "text/event-stream", body: "data: [DONE]\n\n" }));
 
+  // Seed demo data before any app script runs, so the app can't overwrite it on first load.
+  // (Only one real page load happens; everything after is in-app navigation.)
+  await context.addInitScript(s => localStorage.setItem("voiceup-store", JSON.stringify(s)), STATE);
+
   const page = await context.newPage();
   await page.goto(URL_);
-  await page.evaluate(s => localStorage.setItem("voiceup-store", JSON.stringify(s)), STATE);
-  await page.reload();
   await page.waitForSelector("text=Start talking");
   await sleep(800);
 
@@ -174,7 +183,6 @@ async function capture() {
   await store(d => window.__store.setState({ debrief: d }), DEBRIEF);
   await shot("04-results", { height: 900 });
 
-  await browser.close();
 }
 
 // ── Run ──────────────────────────────────────────────────────────────────────
@@ -188,5 +196,6 @@ try {
   console.error(e);
   process.exitCode = 1;
 } finally {
-  server?.kill();
+  await browser?.close().catch(() => {});
+  stopServer(server);
 }
