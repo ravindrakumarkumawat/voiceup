@@ -7,6 +7,8 @@ import type { Scenario } from "@/lib/scenarios";
 
 const MODE_ICONS = { improv: "🎲", script: "📄", alter_ego: "🎭" };
 const MODE_LABELS = { improv: "Improv", script: "Script", alter_ego: "Alter Ego" };
+// Script mode needs PDF upload + parsing (Phase 3) — shown but not selectable until then
+const COMING_SOON = new Set<string>(["script"]);
 const DIFF_COLORS = { easy: "text-success", medium: "text-warn", hard: "text-destructive" };
 
 export function HomeScreen() {
@@ -100,14 +102,21 @@ export function HomeScreen() {
       <div>
         <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">Mode</p>
         <div className="grid grid-cols-3 gap-2">
-          {(["improv", "script", "alter_ego"] as const).map(mode => (
-            <button key={mode} onClick={() => setSelectedMode(mode)}
-              className={cn("p-3 rounded-lg border text-sm font-medium transition-all text-left",
-                selectedMode === mode ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:border-primary/40")}>
-              <span className="text-lg block mb-1">{MODE_ICONS[mode]}</span>
-              {MODE_LABELS[mode]}
-            </button>
-          ))}
+          {(["improv", "script", "alter_ego"] as const).map(mode => {
+            const soon = COMING_SOON.has(mode);
+            return (
+              <button key={mode} onClick={() => !soon && setSelectedMode(mode)} disabled={soon}
+                title={soon ? "Script mode (practise from your own script) is coming soon" : undefined}
+                className={cn("relative p-3 rounded-lg border text-sm font-medium transition-all text-left",
+                  soon ? "border-border bg-card text-muted-foreground/50 cursor-not-allowed"
+                  : selectedMode === mode ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card text-muted-foreground hover:border-primary/40")}>
+                {soon && <span className="absolute top-2 right-2 text-[10px] uppercase tracking-wider rounded-full px-1.5 py-0.5 bg-muted text-muted-foreground">Soon</span>}
+                <span className={cn("text-lg block mb-1", soon && "opacity-50")}>{MODE_ICONS[mode]}</span>
+                {MODE_LABELS[mode]}
+              </button>
+            );
+          })}
         </div>
       </div>
 

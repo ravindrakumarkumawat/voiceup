@@ -80,11 +80,14 @@ const FILLERS = [
 
 export function detectFillers(text: string): { fillers: string[]; count: number } {
   const lower = text.toLowerCase();
-  const found = FILLERS.filter(f => {
+  const found: string[] = [];
+  let count = 0;
+  for (const f of FILLERS) {
     const re = new RegExp(`\\b${f.replace(" ", "\\s+")}\\b`, "g");
-    return re.test(lower);
-  });
-  return { fillers: found, count: found.length };
+    const hits = lower.match(re)?.length ?? 0;   // every occurrence, not just distinct words
+    if (hits) { found.push(f); count += hits; }
+  }
+  return { fillers: found, count };
 }
 
 /** WPM calculation */
