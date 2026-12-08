@@ -23,4 +23,4 @@
     X-Content-Type-Options    = "nosniff"
     Referrer-Policy           = "strict-origin-when-cross-origin"
     Permissions-Policy        = "microphone=(self), camera=()"
-    Content-Security-Policy   = "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.upstash.io https://api.groq.com https://api.openai.com https://api.anthropic.com; media-src 'self' blob:;"
+    Content-Security-Policy   = "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.upstash.io https://api.groq.com https://api.openai.com https://api.anthropic.com; img-src 'self' data: blob:; media-src 'self' blob:;"

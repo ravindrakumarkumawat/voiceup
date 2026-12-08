@@ -1,0 +1,55 @@
+# Regenerates docs/screenshots/ whenever UI code changes, and commits the new images.
+# Needs no secrets: API calls are mocked inside the browser by scripts/screenshots.mjs.
+name: Update screenshots
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "app/**"
+      - "components/**"
+      - "hooks/**"
+      - "lib/**"
+      - "store/**"
+      - "tailwind.config.ts"
+      - "scripts/screenshots.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Generate screenshots
+        run: npm run screenshots
+
+      - name: Commit updated screenshots
+        run: |
+          if git diff --quiet -- docs/screenshots; then
+            echo "Screenshots unchanged."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots
+          git commit -m "Update README screenshots"
+          git push

@@ -155,3 +155,8 @@ export const useStore = create<AppState>()(
     },
   ),
 );
+
+// Screenshot builds only (npm run screenshots sets this at build time; it's compiled out otherwise)
+if (process.env.NEXT_PUBLIC_SCREENSHOTS === "1" && typeof window !== "undefined") {
+  (window as unknown as { __store: typeof useStore }).__store = useStore;
+}
