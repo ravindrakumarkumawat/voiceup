@@ -6,14 +6,8 @@
   NODE_VERSION = "20"
   NEXT_TELEMETRY_DISABLED = "1"
 
-[[plugins]]
-  package = "@netlify/plugin-nextjs"
-
-# Redirect all routes to Next.js
-[[redirects]]
-  from = "/*"
-  to   = "/.netlify/functions/___netlify-handler"
-  status = 200
+# Next.js is detected automatically: Netlify adds its Next.js runtime (routing, API functions,
+# streaming). No plugin entry or catch-all redirect is needed.
 
 # Security headers
 [[headers]]

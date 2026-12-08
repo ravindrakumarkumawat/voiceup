@@ -339,7 +339,7 @@ The images in `docs/screenshots/` are generated, not hand-made, so they always m
 
 ## Deployment (Netlify)
 
-1. Push the repo to GitHub and import it in Netlify. `netlify.toml` already sets the build command, Node 20 and `@netlify/plugin-nextjs`.
+1. Push the repo to GitHub and import it in Netlify. `netlify.toml` sets the build command and Node 20; Netlify detects Next.js and adds its runtime automatically.
 2. Add `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` under **Site settings → Environment variables**.
 3. Deploy. The security headers and CSP in `netlify.toml` allow:
    - the microphone, for this site only
