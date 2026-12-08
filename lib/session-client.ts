@@ -29,5 +29,5 @@ export async function beginSession(): Promise<void> {
   const data = await res.json();
   clearSession();
   startSession(data.session_id, data.activation_phrase ?? null, data.cue ?? null);
-  setScreen("pre-session");
+  setScreen("session");   // straight into the conversation — no countdown
 }

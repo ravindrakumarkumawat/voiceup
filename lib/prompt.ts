@@ -10,6 +10,7 @@ export interface Persona {
   situation?: string;    // e.g. "Strike up a conversation with someone you've never met…"
   openingLine?: string;  // what the persona already said to start the conversation
   brief?: string;        // scenario-specific character notes and goals
+  personality?: string;  // how they talk and act (shonen-hero personality type)
 }
 
 export interface AlterEgoTrait {
@@ -40,11 +41,14 @@ export function buildSystemPrompt(
 ): string {
   const situation = persona.situation ? `\nSITUATION: ${persona.situation}` : "";
   const brief = persona.brief ? `\nYOUR CHARACTER: ${persona.brief}` : "";
+  const personality = persona.personality
+    ? `\nYOUR PERSONALITY (stay in character the whole time, but the scenario goal above always wins): ${persona.personality}`
+    : "";
   const opener = persona.openingLine
     ? `\nYou opened the conversation by saying: "${persona.openingLine}". Don't repeat it or re-introduce yourself.`
     : "";
 
-  const base = `You are ${persona.name}, a real person in a "${persona.scenario}" practice conversation.${situation}${brief}${opener}
+  const base = `You are ${persona.name}, a real person in a "${persona.scenario}" practice conversation.${situation}${brief}${personality}${opener}
 
 RULES:
 - ALWAYS reply in English, even if the user speaks Hindi or any other language. If they do, react briefly and naturally in English (e.g. "Ha, I caught a bit of that — say it in English for me?") and carry on in English.

@@ -44,4 +44,66 @@
   from { opacity:0; transform:translateY(8px); }
   to   { opacity:1; transform:translateY(0); }
 }
-.page-enter { animation: fadeUp 0.3s ease-out forwards; }
+/* No fill-mode: a retained transform (even translateY(0)) would turn this element into the
+   containing block for position:fixed descendants and un-stick bars like Home's start bar. */
+.page-enter { animation: fadeUp 0.3s ease-out; }
+
+/* ── Voice orb ───────────────────────────────────────────────────────────── */
+@keyframes orbBreathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+@keyframes orbSpin    { to { transform: rotate(360deg); } }
+@keyframes orbSpeak   { 0%,100% { transform: scale(1); } 30% { transform: scale(1.09); } 60% { transform: scale(0.98); } }
+@keyframes orbRipple  { from { transform: scale(0.85); opacity: 0.55; } to { transform: scale(1.6); opacity: 0; } }
+@keyframes shimmer    { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+
+.orb-breathe { animation: orbBreathe 4.5s ease-in-out infinite; }
+.orb-speak   { animation: orbSpeak 0.9s ease-in-out infinite; }
+.orb-spin    { animation: orbSpin 9s linear infinite; }
+.orb-spin-fast { animation: orbSpin 2.4s linear infinite; }
+.orb-ripple  { animation: orbRipple 2.2s ease-out infinite; }
+
+.text-shimmer {
+  background: linear-gradient(90deg, hsl(var(--muted-foreground)) 0%, hsl(var(--foreground)) 50%, hsl(var(--muted-foreground)) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 2.2s linear infinite;
+}
+
+/* Ambient page glow behind the hero */
+.hero-glow {
+  background:
+    radial-gradient(60% 50% at 50% 0%, rgba(139, 92, 246, 0.18) 0%, transparent 70%),
+    radial-gradient(40% 35% at 85% 10%, rgba(236, 72, 153, 0.10) 0%, transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-breathe, .orb-speak, .orb-spin, .orb-spin-fast, .orb-ripple, .text-shimmer, .page-enter { animation: none !important; }
+}
+
+/* Results panel: slides up over the conversation. No fill-mode, so no transform is left
+   behind to break the panel's sticky action bar. */
+@keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes fadeIn  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialogIn { from { transform: translateY(16px) scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet-up, .results-in { animation: sheetUp 0.45s cubic-bezier(.2,.8,.2,1); }
+@media (min-width: 640px) { .results-in { animation: dialogIn 0.35s cubic-bezier(.2,.8,.2,1); } }
+.fade-in  { animation: fadeIn 0.3s ease-out; }
+@media (prefers-reduced-motion: reduce) { .sheet-up, .results-in, .fade-in { animation: none !important; } }
+
+/* Brand gradient (violet → pink) for selected tabs and filter chips */
+.tab-active {
+  background: linear-gradient(135deg, #8b5cf6, #ec4899);
+  box-shadow: 0 6px 20px -6px rgba(236, 72, 153, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.chip-active {
+  border-color: transparent;
+  background:
+    linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(236, 72, 153, 0.22)) padding-box,
+    linear-gradient(135deg, #8b5cf6, #ec4899) border-box;
+}
+
+/* Talk control */
+@keyframes talkBreathe { 0%,100% { transform: scale(0.92); opacity: .45; } 50% { transform: scale(1.12); opacity: .8; } }
+@keyframes talkPing    { 0% { transform: scale(0.9); opacity: .8; } 100% { transform: scale(1.45); opacity: 0; } }
+.talk-breathe { animation: talkBreathe 2.8s ease-in-out infinite; }
+.talk-ping    { animation: talkPing 1.4s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .talk-breathe, .talk-ping { animation: none; } }

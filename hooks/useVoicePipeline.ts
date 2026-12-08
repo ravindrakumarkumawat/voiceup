@@ -2,6 +2,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useStore } from "@/store";
 import type { PersonaVoice } from "@/lib/scenarios";
+import { pickVoice } from "@/lib/voice";
 
 export interface Turn {
   role: "user" | "ai";
@@ -29,20 +30,6 @@ interface Options {
 }
 
 const MIN_HOLD_MS = 400;
-
-/** Best available browser voice for a persona: named match → same lang → same language → none (default). */
-function pickVoice(voices: SpeechSynthesisVoice[], cfg?: PersonaVoice): SpeechSynthesisVoice | undefined {
-  if (!cfg || voices.length === 0) return undefined;
-  const lang = cfg.lang.toLowerCase();
-  const sameLang = voices.filter(v => v.lang.toLowerCase().replace("_", "-") === lang);
-  for (const name of cfg.preferred) {
-    const hit = voices.find(v => v.name.includes(name) && v.lang.toLowerCase().startsWith("en"));
-    if (hit) return hit;
-  }
-  return sameLang.find(v => v.localService) ?? sameLang[0]
-      ?? voices.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2)) && v.default)
-      ?? voices.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
-}
 
 export function useVoicePipeline({ sessionId, voice, openingLine, active = true, personaName, onScriptUpdate, onError }: Options) {
   const apiKey = useStore(s => s.apiKey);
@@ -73,6 +60,31 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
   const scriptCbRef    = useRef(onScriptUpdate);
   scriptCbRef.current  = onScriptUpdate;
   const elevenWarnedRef = useRef(false);
+  /** Live mic level 0–1 while recording — read by the orb via rAF, never causes re-renders */
+  const levelRef       = useRef(0);
+  const meterStopRef   = useRef<(() => void) | null>(null);
+
+  const startMeter = useCallback((stream: MediaStream) => {
+    try {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctx();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const buf = new Uint8Array(analyser.fftSize);
+      let raf = 0;
+      const tick = () => {
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (const v of buf) { const x = (v - 128) / 128; sum += x * x; }
+        levelRef.current = Math.min(1, Math.sqrt(sum / buf.length) * 5);
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+      meterStopRef.current = () => { cancelAnimationFrame(raf); ctx.close().catch(() => {}); levelRef.current = 0; };
+    } catch { /* metering is cosmetic — ignore */ }
+  }, []);
+  const stopMeter = useCallback(() => { meterStopRef.current?.(); meterStopRef.current = null; }, []);
 
   // Voices load asynchronously in Chrome — cache them when ready
   useEffect(() => {
@@ -108,7 +120,7 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
       // Released while the mic permission / device was opening — don't start a recorder at all
       if (releasedRef.current) {
         stream.getTracks().forEach(t => t.stop());
-        onError?.("Hold the mic a little longer while you speak.");
+        onError?.("That was too short — say a bit more before sending.");
         return;
       }
 
@@ -121,19 +133,21 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
       const chunks: Blob[] = [];
       recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
       recorder.onstop = async () => {
+        stopMeter();
         stream.getTracks().forEach(t => t.stop());
         if (recorderRef.current === recorder) recorderRef.current = null;
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         const heldMs = Date.now() - pressStartRef.current;
         // A quick tap yields a container with no decodable audio — Whisper rejects it
         if (blob.size === 0 || heldMs < MIN_HOLD_MS) {
-          onError?.("Hold the mic a little longer while you speak.");
+          onError?.("That was too short — say a bit more before sending.");
           return;
         }
         await processTurnRef.current(blob);
       };
       recorderRef.current = recorder;
       recorder.start(100);
+      startMeter(stream);
       stopSilenceTimer();
       setIsListening(true);
     } catch (e) {
@@ -141,7 +155,7 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
     } finally {
       startingRef.current = false;
     }
-  }, [stopSilenceTimer, onError]);
+  }, [stopSilenceTimer, startMeter, stopMeter, onError]);
 
   // Safe to call any time: on release, pointer cancel, or before the recorder finished starting
   const stopListening = useCallback(() => {
@@ -318,13 +332,14 @@ export function useVoicePipeline({ sessionId, voice, openingLine, active = true,
   useEffect(() => () => {
     stopSilenceTimer();
     stopSpeaking();
+    stopMeter();
     const rec = recorderRef.current;
     if (rec?.state === "recording") {
       // Leaving the session: release the mic without sending the audio anywhere
       rec.onstop = () => rec.stream.getTracks().forEach(t => t.stop());
       rec.stop();
     }
-  }, [stopSilenceTimer, stopSpeaking]);
+  }, [stopSilenceTimer, stopSpeaking, stopMeter]);
 
-  return { isListening, isProcessing, isAISpeaking, silenceMs, turns, fillerTotal, turnNumber: turnNumberRef.current, startListening, stopListening, stopSpeaking };
+  return { isListening, isProcessing, isAISpeaking, silenceMs, turns, fillerTotal, turnNumber: turnNumberRef.current, startListening, stopListening, stopSpeaking, levelRef };
 }

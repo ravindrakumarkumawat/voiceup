@@ -1,5 +1,6 @@
 "use client";
 import { create } from "zustand";
+import { DEFAULT_LOOK, type UserLook } from "@/lib/avatars";
 import { persist } from "zustand/middleware";
 import type { Scenario } from "@/lib/scenarios";
 import type { ActiveScript } from "@/lib/script";
@@ -25,7 +26,7 @@ function localDay(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export type Screen = "home" | "settings" | "alter-ego" | "script" | "dashboard" | "pre-session" | "session" | "debrief";
+export type Screen = "home" | "settings" | "alter-ego" | "script" | "dashboard" | "session";
 
 export interface AlterEgo {
   id: string;
@@ -54,6 +55,9 @@ interface AppState {
   elevenLabsKey: string;              // optional — natural persona voices
   setElevenLabsKey: (k: string) => void;
   totalXp: number;
+  /** The user's own avatar (hairstyle / colours) — expression and accessories come from their level */
+  avatarLook: UserLook;
+  setAvatarLook: (l: UserLook) => void;
   streakDays: number;
   lastPracticeDay: string | null;   // YYYY-MM-DD of the last session with at least one turn
   addXp: (xp: number) => void;
@@ -73,6 +77,8 @@ interface AppState {
   // Progress history (persisted)
   history: SessionRecord[];
   addHistory: (r: SessionRecord) => void;
+  /** Wipe XP, streak and session history (keys and alter ego are kept) */
+  resetProgress: () => void;
 
   // Active session
   sessionId: string | null;
@@ -97,6 +103,8 @@ export const useStore = create<AppState>()(
       elevenLabsKey: "",
       setElevenLabsKey: (elevenLabsKey) => set({ elevenLabsKey }),
       totalXp: 0,
+      avatarLook: DEFAULT_LOOK,
+      setAvatarLook: (avatarLook) => set({ avatarLook }),
       streakDays: 0,
       lastPracticeDay: null,
       addXp: (xp) => set((s) => ({ totalXp: s.totalXp + xp })),
@@ -119,6 +127,7 @@ export const useStore = create<AppState>()(
 
       history: [],
       addHistory: (r) => set((s) => ({ history: [...s.history, r].slice(-MAX_HISTORY) })),
+      resetProgress: () => set({ history: [], totalXp: 0, streakDays: 0, lastPracticeDay: null }),
 
       sessionId: null,
       activationPhrase: null,
@@ -135,6 +144,7 @@ export const useStore = create<AppState>()(
       partialize: (s) => ({
         apiKey: s.apiKey,
         totalXp: s.totalXp,
+        avatarLook: s.avatarLook,
         streakDays: s.streakDays,
         lastPracticeDay: s.lastPracticeDay,
         selectedAlterEgo: s.selectedAlterEgo,

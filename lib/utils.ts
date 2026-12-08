@@ -24,7 +24,10 @@ export function scoreToGrade(score: number): string {
   return "F";
 }
 
-export function xpToLevel(xp: number): { name: string; nextXp: number; progress: number } {
+/** XP needed to reach each level (index matches xpToLevel().index) */
+export const LEVEL_MIN_XP = [0, 500, 1500, 3500, 7000] as const;
+
+export function xpToLevel(xp: number): { name: string; nextXp: number; progress: number; index: number } {
   const levels = [
     { name: "Wallflower",        min: 0 },
     { name: "Small Talker",      min: 500 },
@@ -36,5 +39,5 @@ export function xpToLevel(xp: number): { name: string; nextXp: number; progress:
   while (i > 0 && xp < levels[i].min) i--;
   const next = levels[i + 1]?.min ?? levels[i].min + 10000;
   const progress = Math.round(((xp - levels[i].min) / (next - levels[i].min)) * 100);
-  return { name: levels[i].name, nextXp: next, progress };
+  return { name: levels[i].name, nextXp: next, progress, index: i };
 }

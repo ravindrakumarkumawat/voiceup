@@ -9,7 +9,7 @@ import Groq from "groq-sdk";
 import type { LLMProvider, STTProvider, Message } from "./types";
 
 // llama-3.3-70b-versatile was retired by Groq (model_not_found)
-const LLM_MODEL = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
+export const LLM_MODEL = process.env.GROQ_LLM_MODEL || "openai/gpt-oss-120b";
 // gpt-oss is a reasoning model: hidden reasoning counts toward the token limit
 const IS_REASONING_MODEL = LLM_MODEL.startsWith("openai/gpt-oss");
 

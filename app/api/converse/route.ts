@@ -80,6 +80,7 @@ export async function POST(req: NextRequest) {
             situation: scenario?.description,
             openingLine: scenario?.activationPhrase,
             brief: scenario?.brief,
+            personality: scenario?.personality,
           },
           traitsFromIds(meta.traitIds ?? []),   // alter-ego coaching layer (empty outside alter_ego mode)
           turn_number,

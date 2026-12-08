@@ -1,9 +1,10 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useStore } from "@/store";
+import { xpToLevel } from "@/lib/utils";
+import { loadPortraits, syncPortraits, retryPortraits } from "@/lib/portraits";
 import { HomeScreen }      from "@/components/screens/HomeScreen";
 import { SessionScreen }   from "@/components/screens/SessionScreen";
-import { DebriefScreen }   from "@/components/screens/DebriefScreen";
 import { AlterEgoScreen }  from "@/components/screens/AlterEgoScreen";
 import { SettingsScreen }  from "@/components/screens/SettingsScreen";
 import { ScriptScreen }    from "@/components/screens/ScriptScreen";
@@ -11,13 +12,21 @@ import { DashboardScreen } from "@/components/screens/DashboardScreen";
 
 export default function Page() {
   const screen = useStore(s => s.screen);
+  const sessionId = useStore(s => s.sessionId);
+  const apiKey    = useStore(s => s.apiKey);
+  const look      = useStore(s => s.avatarLook);
+  const level     = useStore(s => xpToLevel(s.totalXp).index);
 
+  // Anime portraits: load cached ones, then (OpenAI key only) paint any that are missing.
+  // Look changes are debounced so browsing hairstyles doesn't paint one image per click.
+  const lastKey = useRef<string | null>(null);
+  useEffect(() => { loadPortraits(); }, []);
   useEffect(() => {
-    if (screen !== "session") return;
-    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [screen]);
+    const keyChanged = lastKey.current !== null && lastKey.current !== apiKey;
+    lastKey.current = apiKey;
+    const t = setTimeout(() => (keyChanged ? retryPortraits : syncPortraits)(apiKey, look, level), keyChanged ? 0 : 2500);
+    return () => clearTimeout(t);
+  }, [apiKey, look, level]);
 
   return (
     <main className="min-h-screen bg-background page-enter">
@@ -26,8 +35,8 @@ export default function Page() {
       {screen === "alter-ego"   && <AlterEgoScreen />}
       {screen === "script"      && <ScriptScreen />}
       {screen === "dashboard"   && <DashboardScreen />}
-      {(screen === "pre-session" || screen === "session") && <SessionScreen />}
-      {screen === "debrief"     && <DebriefScreen />}
+      {/* Keyed by session: "Talk again" starts a fresh conversation in place */}
+      {screen === "session"     && <SessionScreen key={sessionId ?? "none"} />}
     </main>
   );
 }
